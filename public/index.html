@@ -2,95 +2,176 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="/manifest.json">
 <title>مجلسنا</title>
 <style>
 body{margin:0 auto;max-width:430px;padding:12px;background:#0f3b3a;color:#f6f1e4;font-family:Tahoma,sans-serif}
-input,button{font:inherit;padding:10px 14px;margin:4px 0;border:0;border-radius:20px}
-button{background:#f2b544;cursor:pointer}
-[hidden]{display:none!important}
-#people{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
-#people div{background:#1c5552;border-radius:14px;padding:16px 4px;text-align:center;overflow-wrap:anywhere}
-#chat{height:35vh;overflow-y:auto;background:#0003;border-radius:12px;padding:8px}
+input,select,button{font:inherit;padding:8px 12px;margin:3px 0;border:0;border-radius:20px}
+button{background:#f2b544;cursor:pointer}button:disabled{opacity:.5}
+[hidden],.admin{display:none!important}.owner .admin{display:inline-block!important}
+#people{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+#people div{background:#1c5552;border-radius:14px;padding:10px 2px;text-align:center;border:3px solid transparent;overflow-wrap:anywhere}
+#people div.talk{border-color:#f2b544;box-shadow:0 0 12px #f2b544}
+#people button{padding:3px 6px;margin:2px}
+#chat{height:28vh;overflow-y:auto;background:#0003;border-radius:12px;padding:8px}
+.fly{position:fixed;bottom:20%;font-size:48px;pointer-events:none;animation:up 1.5s forwards}
+@keyframes up{to{transform:translateY(-40vh);opacity:0}}
 </style>
 </head>
 <body>
 <h1>مجلسنا</h1>
 <section id="login">
   <input id="name" placeholder="اسمك" maxlength="20">
+  <select id="avatar" aria-label="صورتك"><option>🙂<option>😎<option>🦅<option>🐪<option>🌹<option>⚽<option>🎮<option>☕</select>
   <input id="room" placeholder="اسم الغرفة" maxlength="30">
+  <input id="pass" type="password" placeholder="كلمة السر (اختياري)" maxlength="30">
   <button id="join">ادخل</button>
   <p id="error"></p>
+  <h3>الغرف المفتوحة</h3><div id="rooms"></div>
 </section>
 <section id="app" hidden>
-  <button id="mute">اكتم المايك</button> <button id="leave">خروج</button>
+  <button id="mute">اكتم المايك</button> <button id="hand">✋ ارفع يدك</button>
+  <button id="invite">انسخ رابط الدعوة</button> <button id="queue" class="admin">دور الكلام: مطفي</button>
+  <button id="leave">خروج</button>
   <div id="people"></div>
+  <div><button class="react">👏</button> <button class="react">😂</button> <button class="react">❤️</button> <button class="react">🔥</button> <button id="quiz">🧠 سؤال</button></div>
+  <div id="question"></div>
   <div id="chat"></div>
   <input id="msg" placeholder="اكتب رسالة" maxlength="300"> <button id="send">إرسال</button>
 </section>
 <script src="/socket.io/socket.io.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const socket = io(), peers = {};
-let stream;
+const socket = io(), peers = {}, blocked = new Set(), meters = {};
+let stream, audioCtx, owner, queue = false, allowed = false;
+$('room').value = new URLSearchParams(location.search).get('room') || '';
 
-function card(id, name) {
+function button(parent, text, run, cls = '') {
+  const b = document.createElement('button');
+  b.textContent = text; b.className = cls; b.onclick = () => run(b); parent.append(b); return b;
+}
+function meter(id, s) {
+  const a = audioCtx.createAnalyser(); a.fftSize = 512;
+  audioCtx.createMediaStreamSource(s).connect(a); meters[id] = a;
+}
+setInterval(() => {
+  for (const [id, a] of Object.entries(meters)) {
+    const data = new Uint8Array(a.fftSize); a.getByteTimeDomainData(data);
+    $('u' + id)?.classList.toggle('talk', !blocked.has(id) && data.some(v => Math.abs(v - 128) > 10));
+  }
+}, 150);
+
+function card(p, self) {
+  const id = self ? 'me' : p.id;
   if ($('u' + id)) return;
-  const d = document.createElement('div');
-  d.id = 'u' + id; d.textContent = '🎙️ ' + name;
+  const d = document.createElement('div'); d.id = 'u' + id;
+  const label = document.createElement('span'); label.textContent = p.avatar + ' ' + p.name + (self ? ' (أنت)' : '');
+  const hand = document.createElement('b'); hand.className = 'h'; hand.textContent = p.hand ? ' ✋' : '';
+  d.append(label, hand, document.createElement('br'));
+  if (!self) {
+    button(d, '🔊', b => {
+      const on = !blocked.has(id);
+      on ? blocked.add(id) : blocked.delete(id);
+      peers[id].audio.muted = on; b.textContent = on ? '🔇' : '🔊';
+    });
+    button(d, '🎤', () => socket.emit('admin', { to: id, action: 'allow' }), 'admin');
+    button(d, '✋', () => socket.emit('admin', { to: id, action: 'mute' }), 'admin');
+    button(d, '🚫', () => confirm('تطرد ' + p.name + '؟') && socket.emit('admin', { to: id, action: 'kick' }), 'admin');
+  }
   $('people').append(d);
 }
-
-function connect(id, name) {
+function connect(p) {
   const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
   const audio = new Audio(); audio.autoplay = true;
   stream.getTracks().forEach(t => pc.addTrack(t, stream));
-  pc.ontrack = e => audio.srcObject = e.streams[0];
-  pc.onicecandidate = e => e.candidate && socket.emit('signal', { to: id, ice: e.candidate });
-  card(id, name);
-  return peers[id] = { pc, audio };
+  pc.ontrack = e => { audio.srcObject = e.streams[0]; meter(p.id, e.streams[0]); };
+  pc.onicecandidate = e => e.candidate && socket.emit('signal', { to: p.id, ice: e.candidate });
+  card(p);
+  return peers[p.id] = { pc, audio };
+}
+function setMic(on) {
+  stream.getAudioTracks()[0].enabled = on;
+  $('mute').textContent = on ? 'اكتم المايك' : 'شغّل المايك';
+}
+function rules() {
+  const boss = owner === socket.id, can = !queue || boss || allowed;
+  document.body.classList.toggle('owner', boss);
+  $('queue').textContent = 'دور الكلام: ' + (queue ? 'شغال' : 'مطفي');
+  $('mute').disabled = !can;
+  if (!can) setMic(false);
 }
 
 $('join').onclick = async () => {
   $('join').disabled = true;
   const fail = text => { $('error').textContent = text; $('join').disabled = false; stream?.getTracks().forEach(t => t.stop()); };
+  audioCtx ||= new AudioContext();
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch { return fail('ما قدرنا نفتح المايك. اسمح له، وتأكد إن الرابط https أو localhost'); }
-  socket.emit('join', { name: $('name').value, room: $('room').value }, async res => {
+  catch { return fail('ما قدرنا نفتح المايك. اسمح له من المتصفح'); }
+  const my = { name: $('name').value, avatar: $('avatar').value };
+  socket.emit('join', { ...my, room: $('room').value, pass: $('pass').value }, async res => {
     if (res.error) return fail(res.error);
     $('login').hidden = true; $('app').hidden = false;
-    card('me', $('name').value + ' (أنت)');
+    owner = res.owner; queue = res.queue;
+    card(my, true); meter('me', stream); rules();
     for (const p of res.peers) {
-      const { pc } = connect(p.id, p.name);
+      const { pc } = connect(p);
       await pc.setLocalDescription(await pc.createOffer());
       socket.emit('signal', { to: p.id, desc: pc.localDescription });
     }
   });
 };
-
-socket.on('signal', async ({ from, name, desc, ice }) => {
-  const { pc } = peers[from] || connect(from, name);
+socket.on('signal', async ({ from, desc, ice }) => {
+  const { pc } = peers[from.id] || connect(from);
   if (ice) return pc.addIceCandidate(ice).catch(console.warn);
   await pc.setRemoteDescription(desc);
   if (desc.type === 'offer') {
     await pc.setLocalDescription(await pc.createAnswer());
-    socket.emit('signal', { to: from, desc: pc.localDescription });
+    socket.emit('signal', { to: from.id, desc: pc.localDescription });
   }
 });
-
-socket.on('left', id => {
-  peers[id]?.pc.close(); delete peers[id]; $('u' + id)?.remove();
+socket.on('rooms', all => {
+  $('rooms').textContent = all.length ? '' : 'ما فيه غرف الحين';
+  all.forEach(r => button($('rooms'), (r.locked ? '🔒 ' : '') + r.name + ' (' + r.count + ')', () => $('room').value = r.name));
 });
-socket.on('chat', ({ name, text }) => {
+socket.on('left', id => { peers[id]?.pc.close(); delete peers[id]; delete meters[id]; $('u' + id)?.remove(); });
+socket.on('chat', ({ id, name, text }) => {
+  if (blocked.has(id)) return;
   const p = document.createElement('p'); p.textContent = name + ': ' + text;
   $('chat').append(p); $('chat').scrollTop = 1e9;
 });
+socket.on('react', ({ id, e }) => {
+  if (blocked.has(id)) return;
+  const s = document.createElement('span'); s.className = 'fly'; s.textContent = e;
+  s.style.left = 10 + Math.random() * 70 + '%'; document.body.append(s); setTimeout(() => s.remove(), 1500);
+});
+socket.on('state', p => {
+  const mine = p.id === socket.id, el = $('u' + (mine ? 'me' : p.id));
+  if (el) el.querySelector('.h').textContent = p.hand ? ' ✋' : p.allowed ? ' 🎤' : '';
+  if (mine) { allowed = p.allowed; rules(); }
+});
+socket.on('quiz', quiz => {
+  $('question').textContent = '';
+  if (!quiz) return;
+  const t = document.createElement('p'); t.textContent = quiz.q; $('question').append(t);
+  quiz.options.forEach((o, i) => button($('question'), o, () => socket.emit('answer', i)));
+});
+socket.on('queue', on => { queue = on; rules(); });
+socket.on('owner', id => { owner = id; rules(); });
+socket.on('forcemute', () => setMic(false));
+socket.on('kicked', () => alert('صاحب الغرفة طلعك'));
 socket.on('disconnect', () => location.reload());
 
-$('mute').onclick = () => {
-  const t = stream.getAudioTracks()[0]; t.enabled = !t.enabled;
-  $('mute').textContent = t.enabled ? 'اكتم المايك' : 'شغّل المايك';
+$('mute').onclick = () => setMic(!stream.getAudioTracks()[0].enabled);
+$('hand').onclick = () => socket.emit('hand');
+$('queue').onclick = () => socket.emit('queue');
+$('quiz').onclick = () => socket.emit('quiz');
+document.querySelectorAll('.react').forEach(b => b.onclick = () => socket.emit('react', b.textContent));
+$('invite').onclick = async () => {
+  const url = location.origin + '/?room=' + encodeURIComponent($('room').value.trim());
+  try { await navigator.clipboard.writeText(url); $('invite').textContent = 'انتسخ الرابط'; }
+  catch { prompt('انسخ الرابط', url); }
 };
-$('leave').onclick = () => location.reload();
+$('leave').onclick = () => location.href = '/';
 $('send').onclick = () => { socket.emit('chat', $('msg').value); $('msg').value = ''; };
 $('msg').onkeydown = e => e.key === 'Enter' && $('send').click();
 </script>
