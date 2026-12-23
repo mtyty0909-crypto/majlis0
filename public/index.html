@@ -3,19 +3,32 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="/manifest.json">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;800&display=swap" rel="stylesheet">
 <title>مجلسنا</title>
 <style>
-body{margin:0 auto;max-width:430px;padding:12px;background:#0f3b3a;color:#f6f1e4;font-family:Tahoma,sans-serif}
-input,select,button{font:inherit;padding:8px 12px;margin:3px 0;border:0;border-radius:20px}
-button{background:#f2b544;cursor:pointer}button:disabled{opacity:.5}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:430px;min-height:100vh;padding:12px;color:#fff;font-family:Tajawal,Tahoma,sans-serif;background:radial-gradient(circle at 15% 8%,#ff4fa3aa,transparent 35%),radial-gradient(circle at 90% 30%,#25c7ffaa,transparent 35%),linear-gradient(#7a1fa8,#2b0b57 60%,#14052e) fixed}
+h1{margin:0 0 10px;text-align:center;font-size:30px;padding:10px;border-radius:20px;background:linear-gradient(90deg,#ff3d81,#ff9f1c,#ffd60a);text-shadow:0 2px 4px #0006}
+input,select,button{font:inherit;color:#fff;border:0;border-radius:24px;padding:8px 12px;margin:3px 0;background:#ffffff26}
+input::placeholder{color:#eadcff}option{color:#000}button{cursor:pointer}button:disabled{opacity:.4}
+#login input,#login select{width:100%;padding:13px 18px}
+#join,#send{background:linear-gradient(90deg,#ffd60a,#ff7a00);color:#3a0d4f;font-weight:800}#join{width:100%}
+#rooms button{display:block;width:100%;padding:16px;margin:8px 0;text-align:right;background:linear-gradient(90deg,#ff3d81,#8338ec)}
 [hidden],.admin{display:none!important}.owner .admin{display:inline-block!important}
-#people{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
-#people div{background:#1c5552;border-radius:14px;padding:10px 2px;text-align:center;border:3px solid transparent;overflow-wrap:anywhere}
-#people div.talk{border-color:#f2b544;box-shadow:0 0 12px #f2b544}
-#people button{padding:3px 6px;margin:2px}
-#chat{height:28vh;overflow-y:auto;background:#0003;border-radius:12px;padding:8px}
-.fly{position:fixed;bottom:20%;font-size:48px;pointer-events:none;animation:up 1.5s forwards}
-@keyframes up{to{transform:translateY(-40vh);opacity:0}}
+#leave{background:#ff3d5a}#invite{background:#06b67a}#queue{background:#3a86ff}
+#people{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 4px;margin:12px 0;padding:14px 6px;border-radius:22px;background:#0004;border:2px solid #ffd60a88}
+#people div{text-align:center;font-size:12px;overflow-wrap:anywhere}
+.av{display:grid;place-items:center;width:62px;height:62px;margin:0 auto 4px;font-size:32px;border-radius:50%;border:3px solid #ffd60a;background:linear-gradient(145deg,#ff3d81,#8338ec)}
+.empty .av{border:2px dashed #fff6;background:#fff1;font-size:24px}
+.talk .av{box-shadow:0 0 0 5px #3dffb0,0 0 22px #3dffb0}
+#people button{padding:1px 4px;margin:1px;font-size:11px}
+.bar{display:flex;gap:4px;justify-content:space-between;margin:6px 0}.bar button{flex:1;padding:8px 2px}
+.gift{background:linear-gradient(#ffffff40,#ffffff14)!important;border:1px solid #ffd60a!important;font-size:13px}
+#chat{height:22vh;overflow-y:auto}
+#chat p{background:#0007;width:fit-content;max-width:92%;padding:5px 12px;border-radius:14px;margin:0 0 5px;overflow-wrap:anywhere}
+#msg{width:72%}
+.fly{position:fixed;bottom:20%;font-size:48px;pointer-events:none;animation:up 1.8s forwards}.big{font-size:110px}
+@keyframes up{to{transform:translateY(-45vh);opacity:0}}
 </style>
 </head>
 <body>
@@ -35,6 +48,7 @@ button{background:#f2b544;cursor:pointer}button:disabled{opacity:.5}
   <button id="leave">خروج</button>
   <div id="people"></div>
   <div><button class="react">👏</button> <button class="react">😂</button> <button class="react">❤️</button> <button class="react">🔥</button> <button id="quiz">🧠 سؤال</button></div>
+  <div class="bar" id="gifts"></div>
   <div id="question"></div>
   <div id="chat"></div>
   <input id="msg" placeholder="اكتب رسالة" maxlength="300"> <button id="send">إرسال</button>
@@ -65,9 +79,10 @@ function card(p, self) {
   const id = self ? 'me' : p.id;
   if ($('u' + id)) return;
   const d = document.createElement('div'); d.id = 'u' + id;
-  const label = document.createElement('span'); label.textContent = p.avatar + ' ' + p.name + (self ? ' (أنت)' : '');
+  const av = document.createElement('span'); av.className = 'av'; av.textContent = p.avatar;
+  const label = document.createElement('span'); label.textContent = p.name + (self ? ' (أنت)' : '');
   const hand = document.createElement('b'); hand.className = 'h'; hand.textContent = p.hand ? ' ✋' : '';
-  d.append(label, hand, document.createElement('br'));
+  d.append(av, label, hand, document.createElement('br'));
   if (!self) {
     button(d, '🔊', b => {
       const on = !blocked.has(id);
@@ -78,7 +93,7 @@ function card(p, self) {
     button(d, '✋', () => socket.emit('admin', { to: id, action: 'mute' }), 'admin');
     button(d, '🚫', () => confirm('تطرد ' + p.name + '؟') && socket.emit('admin', { to: id, action: 'kick' }), 'admin');
   }
-  $('people').append(d);
+  $('people').append(d); seats();
 }
 function connect(p) {
   const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
@@ -133,7 +148,7 @@ socket.on('rooms', all => {
   $('rooms').textContent = all.length ? '' : 'ما فيه غرف الحين';
   all.forEach(r => button($('rooms'), (r.locked ? '🔒 ' : '') + r.name + ' (' + r.count + ')', () => $('room').value = r.name));
 });
-socket.on('left', id => { peers[id]?.pc.close(); delete peers[id]; delete meters[id]; $('u' + id)?.remove(); });
+socket.on('left', id => { peers[id]?.pc.close(); delete peers[id]; delete meters[id]; $('u' + id)?.remove(); seats(); });
 socket.on('chat', ({ id, name, text }) => {
   if (blocked.has(id)) return;
   const p = document.createElement('p'); p.textContent = name + ': ' + text;
@@ -144,6 +159,28 @@ socket.on('react', ({ id, e }) => {
   const s = document.createElement('span'); s.className = 'fly'; s.textContent = e;
   s.style.left = 10 + Math.random() * 70 + '%'; document.body.append(s); setTimeout(() => s.remove(), 1500);
 });
+const GIFTS = { '🌹': 10, '☕': 50, '🐪': 100, '🦁': 200, '👑': 500 };
+let coins = 1000;
+for (const [icon, cost] of Object.entries(GIFTS)) button($('gifts'), icon + ' ' + cost, () => {
+  if (cost > coins) return alert('رصيدك خلص');
+  coins -= cost; socket.emit('gift', icon);
+}, 'gift');
+socket.on('gift', ({ id, name, icon }) => {
+  if (blocked.has(id)) return;
+  for (let i = 0; i < 9; i++) setTimeout(() => {
+    const s = document.createElement('span'); s.className = 'fly' + (i ? '' : ' big'); s.textContent = i ? '✨' : icon;
+    s.style.left = i ? Math.random() * 85 + '%' : '35%'; document.body.append(s); setTimeout(() => s.remove(), 1800);
+  }, i * 80);
+  const p = document.createElement('p'); p.textContent = '🎁 ' + name + ' أرسل ' + icon;
+  $('chat').append(p); $('chat').scrollTop = 1e9;
+});
+function seats() {
+  document.querySelectorAll('.empty').forEach(e => e.remove());
+  for (let i = $('people').children.length; i < 8; i++) {
+    const d = document.createElement('div'); d.className = 'empty';
+    d.innerHTML = '<span class="av">＋</span>مقعد ' + (i + 1); $('people').append(d);
+  }
+}
 socket.on('state', p => {
   const mine = p.id === socket.id, el = $('u' + (mine ? 'me' : p.id));
   if (el) el.querySelector('.h').textContent = p.hand ? ' ✋' : p.allowed ? ' 🎤' : '';

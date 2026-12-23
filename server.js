@@ -41,6 +41,10 @@ io.on('connection', socket => {
     if (!d.room || !['👏','😂','❤️','🔥'].includes(e) || Date.now() - (d.last || 0) < 700) return;
     d.last = Date.now(); io.to(d.room).emit('react', { id: socket.id, e });
   });
+  socket.on('gift', icon => {
+    if (!d.room || !['🌹','☕','🐪','🦁','👑'].includes(icon) || Date.now() - (d.gifted || 0) < 700) return;
+    d.gifted = Date.now(); io.to(d.room).emit('gift', { id: socket.id, name: d.name, icon });
+  });
   socket.on('hand', () => { if (d.room) { d.hand = !d.hand; io.to(d.room).emit('state', info(socket)); } });
   socket.on('queue', () => {
     if (!d.room || me().owner !== socket.id) return;
