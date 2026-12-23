@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مجلسنا</title>
+<style>
+body{margin:0 auto;max-width:430px;padding:12px;background:#0f3b3a;color:#f6f1e4;font-family:Tahoma,sans-serif}
+input,button{font:inherit;padding:10px 14px;margin:4px 0;border:0;border-radius:20px}
+button{background:#f2b544;cursor:pointer}
+[hidden]{display:none!important}
+#people{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
+#people div{background:#1c5552;border-radius:14px;padding:16px 4px;text-align:center;overflow-wrap:anywhere}
+#chat{height:35vh;overflow-y:auto;background:#0003;border-radius:12px;padding:8px}
+</style>
+</head>
+<body>
+<h1>مجلسنا</h1>
+<section id="login">
+  <input id="name" placeholder="اسمك" maxlength="20">
+  <input id="room" placeholder="اسم الغرفة" maxlength="30">
+  <button id="join">ادخل</button>
+  <p id="error"></p>
+</section>
+<section id="app" hidden>
+  <button id="mute">اكتم المايك</button> <button id="leave">خروج</button>
+  <div id="people"></div>
+  <div id="chat"></div>
+  <input id="msg" placeholder="اكتب رسالة" maxlength="300"> <button id="send">إرسال</button>
+</section>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const socket = io(), peers = {};
+let stream;
+
+function card(id, name) {
+  if ($('u' + id)) return;
+  const d = document.createElement('div');
+  d.id = 'u' + id; d.textContent = '🎙️ ' + name;
+  $('people').append(d);
+}
+
+function connect(id, name) {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const audio = new Audio(); audio.autoplay = true;
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.ontrack = e => audio.srcObject = e.streams[0];
+  pc.onicecandidate = e => e.candidate && socket.emit('signal', { to: id, ice: e.candidate });
+  card(id, name);
+  return peers[id] = { pc, audio };
+}
+
+$('join').onclick = async () => {
+  $('join').disabled = true;
+  const fail = text => { $('error').textContent = text; $('join').disabled = false; stream?.getTracks().forEach(t => t.stop()); };
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { return fail('ما قدرنا نفتح المايك. اسمح له، وتأكد إن الرابط https أو localhost'); }
+  socket.emit('join', { name: $('name').value, room: $('room').value }, async res => {
+    if (res.error) return fail(res.error);
+    $('login').hidden = true; $('app').hidden = false;
+    card('me', $('name').value + ' (أنت)');
+    for (const p of res.peers) {
+      const { pc } = connect(p.id, p.name);
+      await pc.setLocalDescription(await pc.createOffer());
+      socket.emit('signal', { to: p.id, desc: pc.localDescription });
+    }
+  });
+};
+
+socket.on('signal', async ({ from, name, desc, ice }) => {
+  const { pc } = peers[from] || connect(from, name);
+  if (ice) return pc.addIceCandidate(ice).catch(console.warn);
+  await pc.setRemoteDescription(desc);
+  if (desc.type === 'offer') {
+    await pc.setLocalDescription(await pc.createAnswer());
+    socket.emit('signal', { to: from, desc: pc.localDescription });
+  }
+});
+
+socket.on('left', id => {
+  peers[id]?.pc.close(); delete peers[id]; $('u' + id)?.remove();
+});
+socket.on('chat', ({ name, text }) => {
+  const p = document.createElement('p'); p.textContent = name + ': ' + text;
+  $('chat').append(p); $('chat').scrollTop = 1e9;
+});
+socket.on('disconnect', () => location.reload());
+
+$('mute').onclick = () => {
+  const t = stream.getAudioTracks()[0]; t.enabled = !t.enabled;
+  $('mute').textContent = t.enabled ? 'اكتم المايك' : 'شغّل المايك';
+};
+$('leave').onclick = () => location.reload();
+$('send').onclick = () => { socket.emit('chat', $('msg').value); $('msg').value = ''; };
+$('msg').onkeydown = e => e.key === 'Enter' && $('send').click();
+</script>
+</body>
+</html>
